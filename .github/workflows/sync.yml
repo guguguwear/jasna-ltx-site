@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: c9ac121
+          ref: c9ac121ffd8150951974e468307b06ac9a550bc7
           persist-credentials: false
       - name: Compare the public catalogue with the deployed commit
         run: |
