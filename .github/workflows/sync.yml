@@ -10,7 +10,7 @@ on:
       - 'README.md'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ltx-sync
@@ -20,6 +20,11 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.verify.outputs.changed }}
+      revision: ${{ steps.revision.outputs.sha }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v5
@@ -60,3 +65,37 @@ jobs:
           git add -- data/nyaa-incoming.json data/movies.json
           git commit -m "chore: sync LTX download links [skip ci]"
           git push
+
+      - name: 记录部署版本
+        id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: sync
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (needs.sync.outputs.changed == 'true' || github.event_name != 'schedule')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出同步后的版本
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.sync.outputs.revision }}
+          persist-credentials: false
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: 部署到 Cloudflare Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo '::error::Missing repository secret CLOUDFLARE_API_TOKEN'
+            exit 1
+          fi
+          npm install --no-package-lock --no-audit --no-fund
+          npm run deploy
