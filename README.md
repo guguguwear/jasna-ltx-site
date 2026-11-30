@@ -99,7 +99,7 @@ npm run deploy
 
 本機可用 `node scripts/sync.js --dry-run` 預覽而唔寫檔。輸出嘅 `rss`／`usable` 係 RSS 回傳／有效連結數；`added`／`repaired`／`enriched` 係候選變更數；`filled` 係補鏈數；`new_works` 係新增嘅作品數。
 
-手動執行 `sync.yml` 時，管理者可以明確選擇 `confirm_all` 一次過清除正式庫嘅作品同連結待確認狀態。呢個選項唔會採集 RSS、改寫連結或處理用戶提交，亦唔會喺定時同步時自動執行。
+手動執行 `sync.yml` 時，管理者可以選擇 `confirm_all` 清除正式庫嘅作品同連結待確認狀態，或者選擇 `prune_unlinked` 移除 `link` 同 `links` 都冇非空白連結嘅作品。兩個選項唔可同時使用，唔會採集 RSS、改動候選或處理用戶提交，亦唔會喺定時同步時自動執行。移除作品後，可以用該次資料 commit 嘅上一版復原。
 
 ### 圖片載入
 

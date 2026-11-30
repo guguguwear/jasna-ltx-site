@@ -167,6 +167,10 @@ function updateIncoming(document, releases, now) {
   };
 }
 
+function hasDownloadLink(item) {
+  return Boolean(item.link?.trim() || item.links?.some(value => value?.trim()));
+}
+
 function fillMissingLinks(catalogue, incoming, now) {
   const codes = new Map();
   for (const item of catalogue.items) {
@@ -182,7 +186,7 @@ function fillMissingLinks(catalogue, incoming, now) {
   const items = catalogue.items.map(item => {
     const code = codeKey(item.code);
     const link = candidates.get(code);
-    if (!link || codes.get(code) !== 1 || item.link?.trim() || item.links?.some(value => value?.trim())) return item;
+    if (!link || codes.get(code) !== 1 || hasDownloadLink(item)) return item;
     filled++;
     return { ...item, links: [link], linkPending: false, pending_links: [] };
   });
@@ -221,6 +225,12 @@ function confirmCatalogue(catalogue, now) {
   return { document: confirmed ? { ...catalogue, items, updated_at: now.toISOString() } : catalogue, confirmed };
 }
 
+function pruneUnlinkedWorks(catalogue, now) {
+  const items = catalogue.items.filter(hasDownloadLink);
+  const removed = catalogue.items.length - items.length;
+  return { document: removed ? { ...catalogue, items, updated_at: now.toISOString() } : catalogue, removed };
+}
+
 function readDocument(file) {
   const document = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(document?.items)) throw new Error(`Missing items array in ${path.basename(file)}`);
@@ -229,9 +239,13 @@ function readDocument(file) {
 
 async function main() {
   const catalogue = readDocument(MOVIES_FILE);
-  if (process.argv.includes('--confirm-all')) {
-    const result = confirmCatalogue(catalogue, new Date());
-    console.log(`[sync] confirmed_records=${result.confirmed}`);
+  const confirm = process.argv.includes('--confirm-all');
+  const prune = process.argv.includes('--prune-unlinked');
+  if (confirm && prune) throw new Error('Choose only one catalogue maintenance operation');
+  if (confirm || prune) {
+    const now = new Date();
+    const result = confirm ? confirmCatalogue(catalogue, now) : pruneUnlinkedWorks(catalogue, now);
+    console.log(confirm ? `[sync] confirmed_records=${result.confirmed}` : `[sync] removed_unlinked_works=${result.removed}`);
     if (!process.argv.includes('--dry-run') && result.document !== catalogue) {
       fs.writeFileSync(MOVIES_FILE, JSON.stringify(result.document), 'utf8');
     }
@@ -268,4 +282,4 @@ if (require.main === module) {
   main().catch(error => { console.error('[sync]', error.message); process.exitCode = 1; });
 }
 
-module.exports = { parseRss, updateIncoming, fillMissingLinks, addNewWorks, confirmCatalogue };
+module.exports = { parseRss, updateIncoming, fillMissingLinks, addNewWorks, confirmCatalogue, pruneUnlinkedWorks };

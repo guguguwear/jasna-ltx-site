@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import sync from '../scripts/sync.js';
 
 const run = promisify(execFile);
-const { parseRss, updateIncoming, fillMissingLinks, addNewWorks, confirmCatalogue } = sync;
+const { parseRss, updateIncoming, fillMissingLinks, addNewWorks, confirmCatalogue, pruneUnlinkedWorks } = sync;
 const now = new Date('2026-11-24T00:00:00Z');
 const hash = '0123456789ABCDEF0123456789ABCDEF01234567';
 const magnet = `magnet:?xt=urn:btih:${hash.toLowerCase()}`;
@@ -105,6 +105,21 @@ test('catalogue confirmation changes only status flags and is idempotent', () =>
   assert.equal(confirmCatalogue(result.document, now).document, result.document);
 });
 
+test('pruning removes only works without a nonblank link in either catalogue field', () => {
+  const legacy = { code: 'ABC-001', link: magnet, links: [], title: 'Keep' };
+  const current = { code: 'ABC-002', link: ' ', links: ['', magnet], cover: 'Keep' };
+  const source = { actors: ['Actor'], items: [
+    legacy, { code: 'ABC-003', link: '', links: [] }, current,
+    { code: 'ABC-004', link: ' ', links: [' ', ''] }, { code: 'ABC-005' },
+  ] };
+  const result = pruneUnlinkedWorks(source, now);
+  assert.equal(result.removed, 3);
+  assert.deepEqual(result.document, { ...source, items: [legacy, current], updated_at: now.toISOString() });
+  assert.equal(result.document.items[0], legacy);
+  assert.equal(result.document.items[1], current);
+  assert.equal(pruneUnlinkedWorks(result.document, now).document, result.document);
+});
+
 test('CLI: dry-run and invalid RSS do not write; persists candidates and merges the backlog later', async t => {
   const root = await mkdtemp(join(tmpdir(), 'nyaa-sync-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -158,4 +173,14 @@ test('CLI: dry-run and invalid RSS do not write; persists candidates and merges 
   assert.equal(await readFile(movies, 'utf8'), pending);
   assert.match((await execute('--confirm-all')).stdout, /confirmed_records=1/);
   assert.equal(JSON.parse(await readFile(movies, 'utf8')).items[0].pending, false);
+
+  const unlinked = JSON.stringify({ items: [...JSON.parse(result).items, { code: 'ABC-002', links: [] }] });
+  await writeFile(movies, unlinked);
+  const staged = await readFile(incoming, 'utf8');
+  await assert.rejects(execute('--confirm-all', '--prune-unlinked'), /Choose only one catalogue maintenance operation/);
+  assert.match((await execute('--prune-unlinked', '--dry-run')).stdout, /removed_unlinked_works=1/);
+  assert.equal(await readFile(movies, 'utf8'), unlinked);
+  assert.match((await execute('--prune-unlinked')).stdout, /removed_unlinked_works=1/);
+  assert.deepEqual(JSON.parse(await readFile(movies, 'utf8')).items, JSON.parse(result).items);
+  assert.equal(await readFile(incoming, 'utf8'), staged);
 });

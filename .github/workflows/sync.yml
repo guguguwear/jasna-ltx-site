@@ -10,6 +10,10 @@ on:
         description: 'Confirm all existing catalogue works and links without fetching RSS'
         type: boolean
         default: false
+      prune_unlinked:
+        description: 'Remove all catalogue works without a download link without fetching RSS'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore:
@@ -47,20 +51,30 @@ jobs:
         run: node --test tests/nyaa-sync.test.mjs tests/rss-gateway.test.mjs
 
       - name: 采集 RSS 并同步作品库
-        if: '!inputs.confirm_all'
+        if: '!inputs.confirm_all && !inputs.prune_unlinked'
         run: node scripts/sync.js
         env:
           NYAA_GATEWAY_URL: https://jasna-ltx-rss-gateway.guguwear.workers.dev
           RSS_GATEWAY_TOKEN: ${{ secrets.RSS_GATEWAY_TOKEN }}
 
-      - name: 确认正式作品库及链接
-        if: inputs.confirm_all
+      - name: 执行正式作品库维护
+        if: inputs.confirm_all || inputs.prune_unlinked
+        env:
+          CONFIRM_ALL: ${{ inputs.confirm_all }}
+          PRUNE_UNLINKED: ${{ inputs.prune_unlinked }}
         run: |
           if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
-            echo '::error::Catalogue confirmation must run on main'
+            echo '::error::Catalogue maintenance must run on main'
             exit 1
           fi
-          node scripts/sync.js --confirm-all
+          if [ "$CONFIRM_ALL" = 'true' ] && [ "$PRUNE_UNLINKED" = 'true' ]; then
+            echo '::error::Choose only one catalogue maintenance operation'
+            exit 1
+          elif [ "$PRUNE_UNLINKED" = 'true' ]; then
+            node scripts/sync.js --prune-unlinked
+          else
+            node scripts/sync.js --confirm-all
+          fi
 
       - name: 检查是否有变更
         id: verify
@@ -77,12 +91,15 @@ jobs:
         if: steps.verify.outputs.changed == 'true'
         env:
           CONFIRM_ALL: ${{ inputs.confirm_all }}
+          PRUNE_UNLINKED: ${{ inputs.prune_unlinked }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -- data/nyaa-incoming.json data/movies.json
           if [ "$CONFIRM_ALL" = 'true' ]; then
             git commit -m 'chore(data): confirm all catalogue entries [skip ci]'
+          elif [ "$PRUNE_UNLINKED" = 'true' ]; then
+            git commit -m 'chore(data): remove unlinked catalogue works [skip ci]'
           else
             git commit -m 'chore: sync LTX download links [skip ci]'
           fi
