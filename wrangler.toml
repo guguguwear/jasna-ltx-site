@@ -1,9 +1,11 @@
 name = "jasna-ltx-site"
+account_id = "eef32596795c7a8f1c9ebc1561aac80f"
+workers_dev = true
 compatibility_date = "2026-11-20"
 main = "worker.mjs"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = []
 
 [build]
 command = "npm run build"
@@ -17,4 +19,4 @@ not_found_handling = "single-page-application"
 
 [[kv_namespaces]]
 binding = "LTX_KV"
-id = "50b9707dde5a42c89a2f8d0f25d3584b"
+id = "aea063d2f7e84e69a25a991abd796c3e"
