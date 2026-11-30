@@ -1,51 +1,19 @@
-name: Diagnose RSS connectivity on a GitHub runner
+name: Verify the public catalogue deployment
 on:
   workflow_dispatch: {}
 permissions:
   contents: read
 jobs:
-  connection:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v5
         with:
-          node-version: '22'
-      - name: Resolve RSS host
+          ref: c9ac121
+          persist-credentials: false
+      - name: Compare the public catalogue with the deployed commit
         run: |
-          node --version
-          curl --version | head -2
-          getent ahosts sukebei.nyaa.si || true
-          getent ahostsv6 sukebei.nyaa.si || true
-      - name: Compare RSS requests
-        run: |
-          node <<'JS'
-          const queries = ['?page=rss', '?page=rss&q=LTX', '?page=rss&q=LTX&c=2_2&f=0'];
-          function safeError(e) {
-            if (!e) return undefined;
-            return {name:e.name, message:e.message, code:e.code, syscall:e.syscall, address:e.address, port:e.port,
-              cause:safeError(e.cause), errors:e.errors?.map(safeError)};
-          }
-          (async () => {
-            for (const query of queries) {
-              const start = Date.now();
-              try {
-                const response = await fetch(`https://sukebei.nyaa.si/${query}`, {
-                  headers: {Accept:'application/rss+xml,application/xml,text/xml', 'User-Agent':'Jasna-LTX RSS sync'},
-                  signal: AbortSignal.timeout(20000),
-                });
-                const body = await response.text();
-                console.log(JSON.stringify({query,status:response.status,items:(body.match(/<item\b/g)||[]).length,ms:Date.now()-start}));
-              } catch (error) {
-                console.log(JSON.stringify({query,ms:Date.now()-start,error:safeError(error)}));
-              }
-            }
-          })().catch(error => {console.error(error); process.exitCode = 1;});
-          JS
-      - name: Compare curl and control hosts
-        run: |
-          for url in 'https://sukebei.nyaa.si/?page=rss' 'https://sukebei.nyaa.si/?page=rss&q=LTX&c=2_2&f=0' 'https://nyaa.si/?page=rss&q=LTX' 'https://api.github.com/'; do
-            printf '\n%s\n' "$url"
-            curl -4 -sS --connect-timeout 12 --max-time 18 -o /dev/null \
-              -w 'http=%{http_code} peer=%{remote_ip} dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' "$url" || true
-          done
+          curl -fsS --retry 2 --connect-timeout 12 --max-time 18 -o "$RUNNER_TEMP/deployed-movies.json" 'https://jasna-ltx-site.guguwear.workers.dev/data/movies.json?verify=c9ac121'
+          cmp data/movies.json "$RUNNER_TEMP/deployed-movies.json"
+          node -e 'const {items}=require("./data/movies.json");const unlinked=items.filter(i=>!i.link?.trim()&&!i.links?.some(v=>v?.trim())).length;console.log(JSON.stringify({matchesCommit:true,items:items.length,unlinked}));if(unlinked||items.length!==3745)process.exitCode=1;'
