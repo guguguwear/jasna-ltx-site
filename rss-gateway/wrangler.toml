@@ -1,0 +1,7 @@
+name = "jasna-ltx-rss-gateway"
+main = "worker.mjs"
+account_id = "eef32596795c7a8f1c9ebc1561aac80f"
+compatibility_date = "2026-11-20"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false

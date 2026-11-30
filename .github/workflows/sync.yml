@@ -37,13 +37,14 @@ jobs:
         with:
           node-version: '22'
 
+      - name: 测试采集及网关
+        run: node --test tests/nyaa-sync.test.mjs tests/rss-gateway.test.mjs
+
       - name: 采集链接并补齐作品库
-        run: |
-          node --test tests/nyaa-sync.test.mjs
-          node scripts/sync.js
+        run: node scripts/sync.js
         env:
-          NYAA_BASE: ${{ vars.NYAA_BASE || 'https://sukebei.nyaa.si' }}
-          NYAA_QUERY: ${{ vars.NYAA_QUERY || 'LTX' }}
+          NYAA_GATEWAY_URL: https://jasna-ltx-rss-gateway.guguwear.workers.dev
+          RSS_GATEWAY_TOKEN: ${{ secrets.RSS_GATEWAY_TOKEN }}
           MAX_ITEMS: '100'
 
       - name: 检查是否有变更

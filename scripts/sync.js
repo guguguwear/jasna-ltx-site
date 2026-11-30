@@ -56,7 +56,7 @@ function parseRss(xml) {
   });
 }
 
-async function collectRss(bases, query) {
+async function collectRss(bases, query, gatewayToken) {
   let sawEmptyFeed = false;
   for (const base of bases) {
     for (const category of ['2_2', null]) {
@@ -68,8 +68,11 @@ async function collectRss(bases, query) {
         url.searchParams.set('f', '0');
       }
       try {
+        const headers = { Accept: 'application/rss+xml,application/xml,text/xml', 'User-Agent': 'Jasna-LTX RSS sync' };
+        if (gatewayToken) headers.Authorization = `Bearer ${gatewayToken}`;
         const response = await fetch(url, {
-          headers: { Accept: 'application/rss+xml,application/xml,text/xml', 'User-Agent': 'Jasna-LTX RSS sync' },
+          headers,
+          redirect: gatewayToken ? 'error' : 'follow',
           signal: AbortSignal.timeout(20_000),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -77,7 +80,8 @@ async function collectRss(bases, query) {
         if (releases.length) return releases;
         sawEmptyFeed = true;
       } catch (error) {
-        console.warn(`[sync] RSS ${url.hostname}: ${error.message}`);
+        const causeCode = error.cause?.code;
+        console.warn(`[sync] RSS ${url.hostname}: ${error.message}${causeCode ? ` (${causeCode})` : ''}`);
       }
     }
   }
@@ -156,14 +160,24 @@ function readDocument(file) {
 }
 
 async function main() {
-  const bases = (process.env.NYAA_BASE ?? 'https://sukebei.nyaa.si').split(',').map(value => value.trim()).filter(Boolean);
+  const gateway = process.env.NYAA_GATEWAY_URL;
+  const gatewayToken = gateway ? process.env.RSS_GATEWAY_TOKEN : undefined;
   const query = process.env.NYAA_QUERY || 'LTX';
+  const bases = gateway ? [gateway] : (process.env.NYAA_BASE ?? 'https://sukebei.nyaa.si')
+    .split(',').map(value => value.trim()).filter(Boolean);
+  if (gateway) {
+    const url = new URL(gateway);
+    if (url.protocol !== 'https:' || url.href !== `${url.origin}/` || query !== 'LTX') {
+      throw new Error('NYAA_GATEWAY_URL must be an HTTPS origin and NYAA_QUERY must be LTX');
+    }
+    if (!/^[a-f0-9]{64}$/.test(gatewayToken)) throw new Error('Missing or invalid RSS_GATEWAY_TOKEN');
+  }
   const maxItems = Number(process.env.MAX_ITEMS ?? '100');
   if (!Number.isSafeInteger(maxItems) || maxItems < 1) throw new Error('MAX_ITEMS must be a positive integer');
 
   const previous = readDocument(INCOMING_FILE);
   const catalogue = readDocument(MOVIES_FILE);
-  const releases = await collectRss(bases, query);
+  const releases = await collectRss(bases, query, gatewayToken);
   const valid = releases.filter(release => linkType(release.link));
   if (releases.length && !valid.length) throw new Error('RSS returned items but no usable download links');
   const now = new Date();
