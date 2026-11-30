@@ -95,9 +95,11 @@ npm run deploy
 
 ### RSS 入庫範圍
 
-`scripts/sync.js` 用 RSS 提供嘅 `nyaa:infoHash` 建立 magnet，唔下載 `.torrent`，亦唔會將 HTTPS `.torrent` URL 當成 ed2k。有效候選按連結去重，全部保留喺 `data/nyaa-incoming.json`。RSS 有唯一新番號時，會用 RSS 實際提供嘅標題、日期、大小同來源等資料新增待確認作品；RSS 冇提供嘅封面等資料留空。無法確定番號嘅候選唔會加入正式庫。已有作品只補空白連結，唔覆蓋舊連結、標題或封面；新連結待確認。
+`scripts/sync.js` 用 RSS 提供嘅 `nyaa:infoHash` 建立 magnet，唔下載 `.torrent`，亦唔會將 HTTPS `.torrent` URL 當成 ed2k。有效候選按連結去重，全部保留喺 `data/nyaa-incoming.json`。RSS 有唯一新番號時，會用 RSS 實際提供嘅標題、日期、大小同來源等資料新增已確認作品；RSS 冇提供嘅封面等資料留空。無法確定番號嘅候選唔會加入正式庫。已有作品只補空白連結，唔覆蓋舊連結、標題或封面。此 RSS 新入庫嘅連結會直接標記為已確認。
 
-本機可用 `node scripts/sync.js --dry-run` 預覽而唔寫檔。輸出嘅 `rss`／`usable` 係 RSS 回傳／有效連結數；`added`／`repaired`／`enriched` 係候選變更數；`filled` 係補鏈數；`new_works` 係新增嘅待確認作品數。
+本機可用 `node scripts/sync.js --dry-run` 預覽而唔寫檔。輸出嘅 `rss`／`usable` 係 RSS 回傳／有效連結數；`added`／`repaired`／`enriched` 係候選變更數；`filled` 係補鏈數；`new_works` 係新增嘅作品數。
+
+手動執行 `sync.yml` 時，管理者可以明確選擇 `confirm_all` 一次過清除正式庫嘅作品同連結待確認狀態。呢個選項唔會採集 RSS、改寫連結或處理用戶提交，亦唔會喺定時同步時自動執行。
 
 ### 圖片載入
 

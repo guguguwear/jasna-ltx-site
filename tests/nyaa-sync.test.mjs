@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import sync from '../scripts/sync.js';
 
 const run = promisify(execFile);
-const { parseRss, updateIncoming, fillMissingLinks, addNewWorks } = sync;
+const { parseRss, updateIncoming, fillMissingLinks, addNewWorks, confirmCatalogue } = sync;
 const now = new Date('2026-11-24T00:00:00Z');
 const hash = '0123456789ABCDEF0123456789ABCDEF01234567';
 const magnet = `magnet:?xt=urn:btih:${hash.toLowerCase()}`;
@@ -58,12 +58,12 @@ test('only fills missing links for unique exact numbers and preserves catalogue 
   const merged = fillMissingLinks(catalogue, incoming, now);
   assert.equal(merged.filled, 1);
   assert.deepEqual(merged.document, { ...catalogue, updated_at: now.toISOString(), items: [
-    { ...catalogue.items[0], links: [magnet], pending_links: [magnet] }, ...catalogue.items.slice(1),
+    { ...catalogue.items[0], links: [magnet], linkPending: false, pending_links: [] }, ...catalogue.items.slice(1),
   ] });
   assert.equal(fillMissingLinks(merged.document, incoming, now).document, merged.document);
 });
 
-test('imports only uniquely identified new works with known RSS fields and pending links', () => {
+test('imports uniquely identified RSS works and links as confirmed', () => {
   const existing = { code: 'ABC-001', title: 'Keep', cover: 'Keep', links: ['existing'] };
   const catalogue = { items: [existing] };
   const metadata = '<pubDate>Mon, 30 Nov 2026 07:00:00 GMT</pubDate><guid isPermaLink="true">https://sukebei.nyaa.si/view/42</guid><nyaa:size>1.25 GiB</nyaa:size>';
@@ -81,10 +81,28 @@ test('imports only uniquely identified new works with known RSS fields and pendi
   assert.equal(work.url, 'https://sukebei.nyaa.si/view/42');
   assert.equal(work.size, 1.25 * 1024 ** 3);
   assert.equal(work.cover, '');
-  assert.equal(work.pending, true);
+  assert.equal(work.pending, false);
+  assert.equal(work.linkPending, false);
   assert.equal(work.links.length, 2);
-  assert.deepEqual(work.pending_links, work.links);
+  assert.deepEqual(work.pending_links, []);
   assert.equal(addNewWorks(result.document, releases, now).document, result.document);
+});
+
+test('catalogue confirmation changes only status flags and is idempotent', () => {
+  const pending = { code: 'ABC-001', title: 'Keep', actors: ['Actor'], cover: 'Keep', pending: true,
+    links: [magnet], pending_links: [magnet], linkPending: true, added_at: 42 };
+  const legacy = { code: 'ABC-002', link: magnet, linkPending: true };
+  const unchanged = { code: 'ABC-003', waiting: true, pending: false, pending_links: [] };
+  const catalogue = { items: [pending, legacy, unchanged] };
+  const result = confirmCatalogue(catalogue, now);
+  assert.equal(result.confirmed, 2);
+  assert.deepEqual(result.document.items, [
+    { ...pending, pending: false, linkPending: false, pending_links: [] },
+    { ...legacy, pending: false, linkPending: false, pending_links: [] },
+    unchanged,
+  ]);
+  assert.equal(result.document.items[2], unchanged);
+  assert.equal(confirmCatalogue(result.document, now).document, result.document);
 });
 
 test('CLI: dry-run and invalid RSS do not write; persists candidates and merges the backlog later', async t => {
@@ -118,7 +136,7 @@ test('CLI: dry-run and invalid RSS do not write; persists candidates and merges 
   assert.equal(await readFile(movies, 'utf8'), JSON.stringify({ items: [] }));
   assert.match((await execute()).stdout, /added=1 repaired=0 filled=0 enriched=0 new_works=1/);
   assert.equal(JSON.parse(await readFile(incoming, 'utf8')).items[0].link, magnet);
-  assert.deepEqual(JSON.parse(await readFile(movies, 'utf8')).items[0].pending_links, [magnet]);
+  assert.deepEqual(JSON.parse(await readFile(movies, 'utf8')).items[0].pending_links, []);
 
   const before = JSON.stringify({ items: [{ code: 'ABC-001', title: 'Existing title', links: [] }] });
   await writeFile(movies, before);
@@ -129,7 +147,15 @@ test('CLI: dry-run and invalid RSS do not write; persists candidates and merges 
   body = rss();
   assert.match((await execute()).stdout, /rss=0 usable=0 added=0 repaired=0 filled=1/);
   const result = await readFile(movies, 'utf8');
-  assert.deepEqual(JSON.parse(result).items, [{ code: 'ABC-001', title: 'Existing title', links: [magnet], pending_links: [magnet] }]);
+  assert.deepEqual(JSON.parse(result).items, [{ code: 'ABC-001', title: 'Existing title', links: [magnet], linkPending: false, pending_links: [] }]);
   assert.match((await execute()).stdout, /filled=0/);
   assert.equal(await readFile(movies, 'utf8'), result);
+
+  const pending = JSON.stringify({ items: [{ ...JSON.parse(result).items[0], pending: true }] });
+  await writeFile(movies, pending);
+  body = '<html>Access denied</html>';
+  assert.match((await execute('--confirm-all', '--dry-run')).stdout, /confirmed_records=1/);
+  assert.equal(await readFile(movies, 'utf8'), pending);
+  assert.match((await execute('--confirm-all')).stdout, /confirmed_records=1/);
+  assert.equal(JSON.parse(await readFile(movies, 'utf8')).items[0].pending, false);
 });

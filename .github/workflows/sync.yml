@@ -4,7 +4,12 @@ on:
   schedule:
     # Keep the five-minute cadence without starting at the top of the hour.
     - cron: '2-57/5 * * * *'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      confirm_all:
+        description: 'Confirm all existing catalogue works and links without fetching RSS'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore:
@@ -42,10 +47,20 @@ jobs:
         run: node --test tests/nyaa-sync.test.mjs tests/rss-gateway.test.mjs
 
       - name: 采集 RSS 并同步作品库
+        if: '!inputs.confirm_all'
         run: node scripts/sync.js
         env:
           NYAA_GATEWAY_URL: https://jasna-ltx-rss-gateway.guguwear.workers.dev
           RSS_GATEWAY_TOKEN: ${{ secrets.RSS_GATEWAY_TOKEN }}
+
+      - name: 确认正式作品库及链接
+        if: inputs.confirm_all
+        run: |
+          if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo '::error::Catalogue confirmation must run on main'
+            exit 1
+          fi
+          node scripts/sync.js --confirm-all
 
       - name: 检查是否有变更
         id: verify
@@ -60,11 +75,17 @@ jobs:
 
       - name: 提交并推送更新
         if: steps.verify.outputs.changed == 'true'
+        env:
+          CONFIRM_ALL: ${{ inputs.confirm_all }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -- data/nyaa-incoming.json data/movies.json
-          git commit -m "chore: sync LTX download links [skip ci]"
+          if [ "$CONFIRM_ALL" = 'true' ]; then
+            git commit -m 'chore(data): confirm all catalogue entries [skip ci]'
+          else
+            git commit -m 'chore: sync LTX download links [skip ci]'
+          fi
           git push
 
       - name: 记录部署版本

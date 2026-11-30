@@ -107,7 +107,7 @@ function candidateOf(release, now) {
   return {
     added_at: now.getTime(), code: releaseCode(release.title) ?? '',
     date: Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 10) : '',
-    link: release.link, linkPending: true, linkType: linkType(release.link),
+    link: release.link, linkPending: false, linkType: linkType(release.link),
     size: release.size ?? 0, title: release.title, url: release.url ?? '', _source: 'nyaa:auto',
   };
 }
@@ -148,7 +148,7 @@ function updateIncoming(document, releases, now) {
       legacyByCode.delete(candidate.code);
       const entry = items[index];
       items[index] = { ...candidate, ...entry, date: entry.date || candidate.date, size: entry.size || candidate.size,
-        url: entry.url || candidate.url, link: candidate.link, linkType: candidate.linkType, linkPending: true };
+        url: entry.url || candidate.url, link: candidate.link, linkType: candidate.linkType, linkPending: false };
       known.set(identity, index);
       repaired++;
     } else {
@@ -184,8 +184,7 @@ function fillMissingLinks(catalogue, incoming, now) {
     const link = candidates.get(code);
     if (!link || codes.get(code) !== 1 || item.link?.trim() || item.links?.some(value => value?.trim())) return item;
     filled++;
-    // The RSS hash is syntactically valid, but the release has not been independently verified.
-    return { ...item, links: [link], pending_links: [link] };
+    return { ...item, links: [link], linkPending: false, pending_links: [] };
   });
   return { document: filled ? { ...catalogue, items, updated_at: now.toISOString() } : catalogue, filled };
 }
@@ -200,17 +199,26 @@ function addNewWorks(catalogue, releases, now) {
     let work = byCode.get(candidate.code);
     if (!work) {
       work = { ...candidate, actors: [], comments: 0, cover: '', director: '', genres: [], likers: 0,
-        link: '', links: [], lists: 0, maker: '', missing: false, pending: true, pending_links: [],
+        link: '', links: [], lists: 0, maker: '', missing: false, pending: false, pending_links: [],
         people: 0, rawScore: null, score: null, series: '', shot: '', subtitle: '', title_zh: '', votes: 0, waiting: false };
       byCode.set(candidate.code, work);
     }
     if (!work.links.some(link => releaseIdentity(link) === releaseIdentity(candidate.link))) {
       work.links.push(candidate.link);
-      work.pending_links.push(candidate.link);
     }
   }
   const added = byCode.size;
   return { document: added ? { ...catalogue, items: [...byCode.values(), ...catalogue.items], updated_at: now.toISOString() } : catalogue, added };
+}
+
+function confirmCatalogue(catalogue, now) {
+  let confirmed = 0;
+  const items = catalogue.items.map(item => {
+    if (!item.pending && !item.linkPending && !item.pending_links?.length) return item;
+    confirmed++;
+    return { ...item, pending: false, linkPending: false, pending_links: [] };
+  });
+  return { document: confirmed ? { ...catalogue, items, updated_at: now.toISOString() } : catalogue, confirmed };
 }
 
 function readDocument(file) {
@@ -220,6 +228,16 @@ function readDocument(file) {
 }
 
 async function main() {
+  const catalogue = readDocument(MOVIES_FILE);
+  if (process.argv.includes('--confirm-all')) {
+    const result = confirmCatalogue(catalogue, new Date());
+    console.log(`[sync] confirmed_records=${result.confirmed}`);
+    if (!process.argv.includes('--dry-run') && result.document !== catalogue) {
+      fs.writeFileSync(MOVIES_FILE, JSON.stringify(result.document), 'utf8');
+    }
+    return;
+  }
+
   const gateway = process.env.NYAA_GATEWAY_URL;
   const gatewayToken = gateway ? process.env.RSS_GATEWAY_TOKEN : undefined;
   const query = process.env.NYAA_QUERY || 'ltx';
@@ -233,7 +251,6 @@ async function main() {
     if (!/^[a-f0-9]{64}$/.test(gatewayToken)) throw new Error('Missing or invalid RSS_GATEWAY_TOKEN');
   }
   const previous = readDocument(INCOMING_FILE);
-  const catalogue = readDocument(MOVIES_FILE);
   const releases = await collectRss(bases, query, gatewayToken);
   const valid = releases.filter(release => linkType(release.link));
   if (releases.length && !valid.length) throw new Error('RSS returned items but no usable download links');
@@ -251,4 +268,4 @@ if (require.main === module) {
   main().catch(error => { console.error('[sync]', error.message); process.exitCode = 1; });
 }
 
-module.exports = { parseRss, updateIncoming, fillMissingLinks, addNewWorks };
+module.exports = { parseRss, updateIncoming, fillMissingLinks, addNewWorks, confirmCatalogue };
