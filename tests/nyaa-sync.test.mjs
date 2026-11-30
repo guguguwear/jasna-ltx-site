@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import sync from '../scripts/sync.js';
 
 const run = promisify(execFile);
-const { parseRss, updateIncoming, fillMissingLinks } = sync;
+const { parseRss, updateIncoming, fillMissingLinks, addNewWorks } = sync;
 const now = new Date('2026-11-24T00:00:00Z');
 const hash = '0123456789ABCDEF0123456789ABCDEF01234567';
 const magnet = `magnet:?xt=urn:btih:${hash.toLowerCase()}`;
@@ -26,16 +26,17 @@ test('RSS info hashes become magnets; a torrent URL without a valid hash is not 
   assert.throws(() => parseRss('<html>Access denied</html>'), /Expected an RSS document/);
 });
 
-test('refreshes legacy torrent entries, deduplicates releases, and skips ambiguous titles', () => {
+test('repairs legacy entries, stages alternate hashes and ambiguous titles, and deduplicates repeated hashes', () => {
   const previous = { items: [{ code: 'ABC-001', title: 'keep', link: torrent, linkType: 'ed2k' }] };
-  const releases = parseRss(rss(entry('release@ABC-001_LTX', torrent, hash) + entry('XYZ-004', torrent, hash)
-    + entry('XYZ-004', torrent, hash) + entry('XYZ-005 / XYZ-006', torrent, hash)));
+  const releases = parseRss(rss(entry('release@ABC-001_LTX', torrent, hash) + entry('XYZ-004', torrent, '1'.repeat(40))
+    + entry('XYZ-004', torrent, '1'.repeat(40)) + entry('XYZ-004', torrent, '2'.repeat(40))
+    + entry('XYZ-005 / XYZ-006', torrent, '3'.repeat(40))));
   const updated = updateIncoming(previous, releases, now);
-  assert.equal(updated.added, 1);
+  assert.equal(updated.added, 3);
   assert.equal(updated.repaired, 1);
-  assert.deepEqual(updated.document.items.map(item => [item.code, item.link, item.linkType]),
-    [['XYZ-004', magnet, 'magnet'], ['ABC-001', magnet, 'magnet']]);
-  assert.equal(updated.document.items[1].title, 'keep');
+  assert.deepEqual(updated.document.items.map(item => [item.code, item.linkType]),
+    [['', 'magnet'], ['XYZ-004', 'magnet'], ['XYZ-004', 'magnet'], ['ABC-001', 'magnet']]);
+  assert.equal(updated.document.items[3].title, 'keep');
   assert.equal(previous.items[0].link, torrent);
   assert.equal(updateIncoming(updated.document, releases, now).document, updated.document);
 });
@@ -62,6 +63,30 @@ test('only fills missing links for unique exact numbers and preserves catalogue 
   assert.equal(fillMissingLinks(merged.document, incoming, now).document, merged.document);
 });
 
+test('imports only uniquely identified new works with known RSS fields and pending links', () => {
+  const existing = { code: 'ABC-001', title: 'Keep', cover: 'Keep', links: ['existing'] };
+  const catalogue = { items: [existing] };
+  const metadata = '<pubDate>Mon, 30 Nov 2026 07:00:00 GMT</pubDate><guid isPermaLink="true">https://sukebei.nyaa.si/view/42</guid><nyaa:size>1.25 GiB</nyaa:size>';
+  const releases = parseRss(rss(entry('New XYZ-004', torrent, hash).replace('</item>', `${metadata}</item>`)
+    + entry('XYZ-004 alternate', torrent, '1'.repeat(40)) + entry('ABC-001', torrent, '2'.repeat(40))
+    + entry('XYZ-005 / XYZ-006', torrent, '3'.repeat(40))));
+  const result = addNewWorks(catalogue, releases, now);
+  assert.equal(result.added, 1);
+  const [work, old] = result.document.items;
+  assert.equal(old, existing);
+  assert.equal(work.code, 'XYZ-004');
+  assert.equal(work.title, 'New XYZ-004');
+  assert.equal(work.date, '2026-11-30');
+  assert.equal(work.added_at, now.getTime());
+  assert.equal(work.url, 'https://sukebei.nyaa.si/view/42');
+  assert.equal(work.size, 1.25 * 1024 ** 3);
+  assert.equal(work.cover, '');
+  assert.equal(work.pending, true);
+  assert.equal(work.links.length, 2);
+  assert.deepEqual(work.pending_links, work.links);
+  assert.equal(addNewWorks(result.document, releases, now).document, result.document);
+});
+
 test('CLI: dry-run and invalid RSS do not write; persists candidates and merges the backlog later', async t => {
   const root = await mkdtemp(join(tmpdir(), 'nyaa-sync-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -76,7 +101,10 @@ test('CLI: dry-run and invalid RSS do not write; persists candidates and merges 
   await writeFile(incoming, originalIncoming);
 
   let body = rss(entry('ABC-001', torrent, hash));
-  const server = createServer((_request, response) => response.end(body));
+  const server = createServer((request, response) => {
+    if (request.url !== '/?q=ltx&page=rss') response.writeHead(404);
+    response.end(body);
+  });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
@@ -88,8 +116,9 @@ test('CLI: dry-run and invalid RSS do not write; persists candidates and merges 
   assert.match((await execute('--dry-run')).stdout, /added=1 repaired=0 filled=0/);
   assert.equal(await readFile(incoming, 'utf8'), originalIncoming);
   assert.equal(await readFile(movies, 'utf8'), JSON.stringify({ items: [] }));
-  assert.match((await execute()).stdout, /added=1 repaired=0 filled=0/);
+  assert.match((await execute()).stdout, /added=1 repaired=0 filled=0 enriched=0 new_works=1/);
   assert.equal(JSON.parse(await readFile(incoming, 'utf8')).items[0].link, magnet);
+  assert.deepEqual(JSON.parse(await readFile(movies, 'utf8')).items[0].pending_links, [magnet]);
 
   const before = JSON.stringify({ items: [{ code: 'ABC-001', title: 'Existing title', links: [] }] });
   await writeFile(movies, before);

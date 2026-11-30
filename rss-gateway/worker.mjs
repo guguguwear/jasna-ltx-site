@@ -2,14 +2,14 @@ import { timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
 const origin = 'https://sukebei.nyaa.si/';
-const queries = new Set(['?page=rss&q=LTX', '?page=rss&q=LTX&c=2_2&f=0']);
+const query = '?q=ltx&page=rss';
 const bearer = /^Bearer ([a-f0-9]{64})$/;
 const headers = { 'Cache-Control': 'no-store' };
 
 export default {
   async fetch(request, env) {
     const { pathname, search } = new URL(request.url);
-    if (request.method !== 'GET' || pathname !== '/' || !queries.has(search)) {
+    if (request.method !== 'GET' || pathname !== '/' || search !== query) {
       return new Response('Not found', { status: 404, headers });
     }
     const token = bearer.exec(request.headers.get('Authorization') ?? '')?.[1];

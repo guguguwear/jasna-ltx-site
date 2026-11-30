@@ -41,12 +41,11 @@ jobs:
       - name: 测试采集及网关
         run: node --test tests/nyaa-sync.test.mjs tests/rss-gateway.test.mjs
 
-      - name: 采集链接并补齐作品库
+      - name: 采集 RSS 并同步作品库
         run: node scripts/sync.js
         env:
           NYAA_GATEWAY_URL: https://jasna-ltx-rss-gateway.guguwear.workers.dev
           RSS_GATEWAY_TOKEN: ${{ secrets.RSS_GATEWAY_TOKEN }}
-          MAX_ITEMS: '100'
 
       - name: 检查是否有变更
         id: verify

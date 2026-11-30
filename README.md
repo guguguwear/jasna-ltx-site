@@ -90,14 +90,14 @@ npm run deploy
 ### 第三步：啟用及驗證自動同步
 
 - Fork 後，在 GitHub Actions 頁面啟用 Actions，再開啟 `sync.yml` 並選擇 **Enable workflow**；fork 的排程 workflow 預設停用。
-- `.github/workflows/sync.yml` 每 5 分鐘排程連結同步（UTC `*/5 * * * *`）。GitHub 可能延遲啟動；亦可用 **Run workflow** 手動執行。此 workflow 唔執行 JavDB 採集或 JSON 匯入。
-- Workflow 只提交有變更嘅 `data/nyaa-incoming.json` 同 `data/movies.json`，再由連接 Git 嘅 Cloudflare Workers 部署。來源無法回傳有效 RSS 時，job 會失敗，而唔係當成無新資料。
+- `.github/workflows/sync.yml` 每 5 分鐘排程同步（UTC `2-57/5 * * * *`）。GitHub 可能延遲啟動；亦可用 **Run workflow** 手動執行。此 workflow 唔執行 JavDB 採集或 JSON 匯入。
+- Actions 用 `RSS_GATEWAY_TOKEN` 連接獨立嘅 `rss-gateway/` Worker，只讀取 `?q=ltx&page=rss`。Workflow 只提交有變更嘅 `data/nyaa-incoming.json` 同 `data/movies.json`，再用 `CLOUDFLARE_API_TOKEN` 將同步版本部署到正式 Worker。來源無法回傳有效 RSS 時，採集 job 會報錯。
 
-### 連結同步範圍
+### RSS 入庫範圍
 
-`scripts/sync.js` 用 RSS 提供嘅 `nyaa:infoHash` 建立 magnet，唔下載 `.torrent`，亦唔會將 HTTPS `.torrent` URL 當成 ed2k。候選先留喺 `data/nyaa-incoming.json`，只會按唯一番号補入主目錄中未有連結嘅作品。只統一大小寫同番号分隔符，保留數字及前置零；有歧義嘅配對唔會入庫。新連結會標為待確認，已有連結、作品名稱同圖片保持不變。未配對嘅候選會保留，下次同步可以再配對。
+`scripts/sync.js` 用 RSS 提供嘅 `nyaa:infoHash` 建立 magnet，唔下載 `.torrent`，亦唔會將 HTTPS `.torrent` URL 當成 ed2k。有效候選按連結去重，全部保留喺 `data/nyaa-incoming.json`。RSS 有唯一新番號時，會用 RSS 實際提供嘅標題、日期、大小同來源等資料新增待確認作品；RSS 冇提供嘅封面等資料留空。無法確定番號嘅候選唔會加入正式庫。已有作品只補空白連結，唔覆蓋舊連結、標題或封面；新連結待確認。
 
-本機可用 `node scripts/sync.js --dry-run` 檢查真實 RSS 同預計補入數量，唔會寫入資料；`rss` 係回傳項目數、`usable` 係格式有效嘅連結數、`added`／`repaired` 係暫存變更數，`filled` 係會補入作品庫嘅數量。
+本機可用 `node scripts/sync.js --dry-run` 預覽而唔寫檔。輸出嘅 `rss`／`usable` 係 RSS 回傳／有效連結數；`added`／`repaired`／`enriched` 係候選變更數；`filled` 係補鏈數；`new_works` 係新增嘅待確認作品數。
 
 ### 圖片載入
 

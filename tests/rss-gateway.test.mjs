@@ -4,7 +4,7 @@ import gateway from '../rss-gateway/worker.mjs';
 
 const token = '1'.repeat(64);
 const env = { RSS_GATEWAY_TOKEN: token };
-const endpoint = 'https://gateway.example/?page=rss&q=LTX&c=2_2&f=0';
+const endpoint = 'https://gateway.example/?q=ltx&page=rss';
 const authorized = { Authorization: `Bearer ${token}` };
 
 function request(url = endpoint, headers = authorized, method = 'GET') {
@@ -26,7 +26,7 @@ test('RSS gateway rejects invalid requests before touching upstream', async t =>
 test('RSS gateway fixes the upstream and never forwards authentication or redirects', async t => {
   const xml = '<rss><channel></channel></rss>';
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(String(url), 'https://sukebei.nyaa.si/?page=rss&q=LTX&c=2_2&f=0');
+    assert.equal(String(url), 'https://sukebei.nyaa.si/?q=ltx&page=rss');
     assert.equal(options.redirect, 'manual');
     assert.equal(new Headers(options.headers).has('Authorization'), false);
     return new Response(xml, { headers: { 'Set-Cookie': 'upstream=ignored' } });
@@ -40,7 +40,7 @@ test('RSS gateway fixes the upstream and never forwards authentication or redire
 
 test('RSS gateway reports an upstream redirect or transport failure as an error', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.redirect('https://other.example/'));
-  const redirect = await gateway.fetch(request('https://gateway.example/?page=rss&q=LTX'), env);
+  const redirect = await gateway.fetch(request(), env);
   assert.equal(redirect.status, 502);
   assert.equal(redirect.headers.has('Location'), false);
   fetch.mock.mockImplementation(async () => { throw new TypeError('fetch failed'); });
