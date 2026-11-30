@@ -2,7 +2,8 @@ name: 自动同步 Jasna-LTX 资源并部署
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # Keep the five-minute cadence without starting at the top of the hour.
+    - cron: '2-57/5 * * * *'
   workflow_dispatch: {}
   push:
     branches: [main]
